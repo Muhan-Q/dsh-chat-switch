@@ -486,7 +486,19 @@ SSE 要点：
 
 ---
 
-## G. 来源清单
+## G. 2026-12-14 网页版更新核对（main.7fa3602dac.js / commit 209f64e2）
+
+- 原有发送 / 会话 / PoW 端点未变：`/api/v0/chat/completion`、`/api/v0/chat/create_pow_challenge`、`/api/v0/chat_session/fetch_page`、`/api/v0/chat/history_messages` 仍在网页 bundle 中。
+- 新增 `GET /api/v0/file/fetch_files?file_ids=...`（`file_ids` 可重复 / 逗号分隔，返回 `biz_data.files` 元数据，含 `signed_path`）。
+- **历史文件正文**：`history_messages` 的 `FILE` fragment 里每个文件对象带 `id`、`file_name`、`signed_path`、`status`、`is_image`、`file_size` 等字段。网页客户端把 `signed_path` 拼到文件服务域名后读取：`https://files.deepseeksvc.com/api${signed_path}&ty=r`（`ty=r` 取原文件，`ty=p` 取图片预览；本机实测 10.5MB docx 返回 200、`PK` 头，**不需要 Bearer token**，带普通浏览器 UA + `referer: https://chat.deepseek.com/` 即可）。`signed_path` 自带签名与过期时间；失效需回网页端重新取。
+- **模型 / 功能配置**：`GET /api/v0/client/settings?did=<device-id>&scope=model`（Bearer token），返回 `data.biz_data.settings.model_configs.value`。当前账号实测：`default`（快速模式）启用且可切换，`expert`（专家模式）与 `vision`（识图模式）未启用；每个模型带 `file_feature`（`max_input_file_count`、`max_upload_file_size`、`conflict_with_search`、`support_file_exts` 等）、`think_feature`、`search_feature`、`input_character_limit`。当前账号 `max_input_file_count = 20`、`max_upload_file_size = 104857600`（100MB）、`conflict_with_search = false`。网页代码里的兜底值是 50 个 / 100MB，实际以账号配置为准。
+- 网页代码中的新端点（本插件暂未接入）：`/api/v0/chat/continue`、`/api/v0/chat/edit_message`、`/api/v0/chat/regenerate`、`/api/v0/chat/stop_stream`、`/api/v0/chat/resume_stream`、`/api/v0/chat/tts/*`、`/api/v0/share/*`、`/api/v0/index/prepare|query`。
+- 网页端现有行为：请求正文/标题里「深度思考」「智能搜索」开关仍在；`model_configs` 里 `conflict_with_search=true` 时带附件会禁用智能搜索（提示「请先删除文件再开启联网搜索」）；网页自己限制「每个对话可上传 50 个文件」的文案是兜底文案，实际按 `max_input_file_count` 算。
+- **2026-12-16 补充：`x-client-version` 决定返回字段**。网页 bundle 的 `appVersion` 已是 `2.10.2`（客户端请求头 `x-client-version: 2.10.2`、`x-client-platform: web`，并带 `x-client-bundle-id`；不再发送 `x-app-version`）。用旧的 `2.0.0` 调 `/api/v0/chat/history_messages` 时 assistant 消息里**没有** `usage_breakdown`；改成 `2.10.2` 后同一会话立即返回该字段。`usage_breakdown` 结构（snake_case，网页客户端会递归转 camelCase）：`title / description / badges[{text,style}] / cost[{label?,value}] / notices[{segments[{text,tooltip?}]}] / sections[{title?,items[{title,subtitle?,unit_price,quantity,cost}]}] / footer{text,progress}`；`footer.progress` 为 0–1（网页端 ×100 取整）。实时流里对应 SSE 路径是 `response/usage_breakdown`（及子路径）。本插件 Host 已把 `CLIENT_HEADERS['x-client-version']` 更新到 `2.10.2` 并去掉 `x-app-version`，`normalizeMessage` 把 `usage_breakdown` 转成 camelCase 的 `usageBreakdown` 返回给前端。
+
+---
+
+## H. 来源清单
 
 **一手接口证据（可 grep 的代码/类型）**
 - `deepseek-driver@0.1.0`（npm；含 `/api/v0/` 全量路径、`CLIENT_HEADERS`、PoW、类型声明）：<https://cdn.jsdelivr.net/npm/deepseek-driver@0.1.0/dist/deepseek-driver.es.js>、<https://cdn.jsdelivr.net/npm/deepseek-driver@0.1.0/dist/index.d.ts>、<https://cdn.jsdelivr.net/npm/deepseek-driver@0.1.0/README.md>

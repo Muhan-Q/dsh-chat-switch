@@ -22,6 +22,7 @@ const fakeReact = {
   useEffect: () => {},
   useMemo: fn => fn(),
   useCallback: fn => fn,
+  useRef: initial => ({ current: initial }),
   useSyncExternalStore: (subscribe, get) => get(),
 }
 
@@ -46,6 +47,8 @@ const sandbox = {
     removeEventListener: () => {},
     matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }),
     location: { origin: 'http://127.0.0.1:3120' },
+    innerWidth: 1280,
+    innerHeight: 800,
     localStorage: {
       getItem: key => (storage.has(key) ? storage.get(key) : null),
       setItem: (key, value) => { storage.set(key, value) },
@@ -232,6 +235,73 @@ console.log('preview routes:',
   /function isPreviewable\(name\)/.test(source) && /async function extractDocxText\(file\)/.test(source) ? 'ok' : 'MISSING docx helpers',
   '| lightbox:', source.includes('.csx-lightbox-inner') ? 'ok' : 'MISSING inner',
   '| upload note:', source.includes('csx-upload-note') ? 'ok' : 'MISSING note')
+console.log('web sync:',
+  source.includes('/model-configs') && source.includes('/file/preview/lookup') && source.includes('/file/preview/web') ? 'ok' : 'MISSING',
+  '| dynamic limits:', /function currentLimits\(\)/.test(source) ? 'ok' : 'MISSING')
+
+// Errors: one dismissible banner in the chat surface only, cleared on close
+// and when another conversation is opened.
+{
+  chatStore.set({ error: '「a.docx」的预览缓存已失效，请重新上传该文件后再点' })
+  const errorView = expandFns(ChatMain())
+  const notices = flatten(errorView).filter(entry => entry !== null && typeof entry === 'object'
+    && String(entry.props?.className ?? '').split(' ').includes('csx-notice'))
+  const closeButton = flatten(errorView).find(entry => entry !== null && typeof entry === 'object'
+    && entry.props?.className === 'csx-notice-close')
+  console.log('error notice:',
+    notices.length === 1 ? 'ok (single banner)' : `BAD (${notices.length})`,
+    '| close:', typeof closeButton?.props?.onClick === 'function' ? 'ok' : 'MISSING',
+    '| composer clean:', !classNames(expandFns(Composer({ variant: 'dock' }))).some(name => name.includes('csx-error')) ? 'ok' : 'DUP')
+  closeButton?.props?.onClick?.()
+  console.log('error dismiss:', chatStore.get().error === null ? 'ok' : 'STILL SET',
+    '| cleared on open:',
+    /store\.set\(\{ activeId: id, messages: \[\], messagesLoading: true, messagesError: null, error: null \}\)/.test(source) ? 'ok' : 'MISSING')
+}
+// The web model sheet drives upload limits, feature switches and the
+// file/search conflict instead of the old hardcoded defaults.
+{
+  chatStore.set({
+    modelConfigs: [{
+      modelType: 'default', name: '快速模式', enabled: true, switchable: true, isDefault: true,
+      thinking: true, search: true,
+      file: { maxCount: 20, maxBytes: 100 * 1024 * 1024, conflictWithSearch: true },
+    }],
+    modelType: 'default',
+    attachments: [{ id: 'f1', name: 'a.txt' }],
+  })
+  const limits = mod.exports.__internals.currentLimits()
+  const composer = expandFns(Composer({ variant: 'dock' }))
+  const blocked = flatten(composer).find(entry => entry !== null && typeof entry === 'object'
+    && entry.props?.title === '请先删除文件再开启联网搜索')
+  console.log('model limits:', limits.maxFiles === 20 && limits.maxMB === 100 && limits.conflictWithSearch === true ? 'ok' : 'BAD',
+    '| search blocked with files:', blocked?.props?.disabled === true ? 'ok' : 'MISSING')
+  chatStore.set({ modelConfigs: [], modelType: '', attachments: [] })
+}
+// History attachments carry signed_path metadata from the Host.
+{
+  const row = MessageRow({
+    message: {
+      role: 'user', text: '',
+      fileItems: [
+        { id: 'file-1', name: 'report.docx', signedPath: '/file?file_id=1&state=x', isImage: false, size: 10577479 },
+        { id: 'file-2', name: 'shot.png', signedPath: '/file?file_id=2&state=y', isImage: true },
+      ],
+    },
+  })
+  const expanded = expandFns(row)
+  const openButtons = flatten(expanded).filter(entry => entry !== null && typeof entry === 'object'
+    && String(entry.props?.className ?? '').split(' ').includes('csx-filecard'))
+  console.log('history files:', openButtons.length === 2 ? 'ok (2)' : `BAD (${openButtons.length})`,
+    '| image preview:', openButtons.some(entry => entry.props.title === '预览图片') ? 'ok' : 'MISSING',
+    '| card meta:', texts(expanded).includes('DOCX 10.09MB') ? 'ok' : 'MISSING')
+}
+chatStore.set({ messages: [] })
+chatStore.set({ messages: [{ id: 'm1', role: 'assistant', text: 'hi' }] })
+console.log('web layout:',
+  mod.exports.__internals.chatWidthAxis().content === 768 ? 'ok (768)' : 'BAD',
+  '| file size:', mod.exports.__internals.formatFileSize(10577479) === '10.09MB' ? 'ok' : 'BAD',
+  '| disclaimer:', classNames(ChatMain()).includes('csx-web-note') ? 'ok' : 'MISSING')
+chatStore.set({ messages: [] })
 console.log('hero icons:', iconSvgs.length >= 4 ? `ok (${iconSvgs.length} glyphs)` : `MISSING glyphs (${iconSvgs.length})`,
   '| hero mark:', classNames(expandFns(ChatMain())).includes('csx-hero-mark') ? 'ok' : 'MISSING whale')
 
@@ -244,6 +314,11 @@ chatStore.set({
 const threadClasses = classNames(ChatMain())
 console.log('thread surface:',
   ['csx-web-scroll', 'csx-web-col', 'csx-dock'].every(name => threadClasses.includes(name)) ? 'ok' : 'MISSING ' + threadClasses.join(','))
+{
+  const scrollNode = flatten(expandFns(ChatMain())).find(entry => entry !== null && typeof entry === 'object'
+    && entry.props?.className === 'csx-web-scroll')
+  console.log('scroll anchor:', scrollNode?.props?.ref !== undefined && typeof scrollNode?.props?.onScroll === 'function' ? 'ok' : 'MISSING')
+}
 const assistantRow = MessageRow({ message: chatStore.get().messages[1] })
 const flatAssistant = flatten(assistantRow)
 const noteText = texts(assistantRow)
@@ -252,7 +327,7 @@ console.log('message footer:',
   '|', noteText.includes('1 个网页') ? 'count ok' : 'MISSING count',
   '|', flatAssistant.some(entry => entry !== null && typeof entry === 'object'
     && entry.props?.className === 'csx-src-favicon' && String(entry.props.src).endsWith('/favicon.ico')) ? 'favicon ok' : 'MISSING favicon',
-  '|', noteText.includes('内容由 AI 生成，请仔细甄别') ? 'note ok' : 'MISSING note')
+  '|', texts(ChatMain()).includes('内容由 AI 生成，请仔细甄别') ? 'note ok' : 'MISSING note')
 
 const actionButtons = flatten(expandFns(assistantRow)).filter(entry => entry !== null && typeof entry === 'object'
   && entry.props?.className === 'csx-act')
@@ -264,6 +339,109 @@ console.log('answer actions:',
     && typeof child.props?.dangerouslySetInnerHTML?.__html === 'string')).length === 4 ? 'glyphs ok' : 'MISSING glyphs',
   '|', !flatten(expandFns(MessageRow({ message: chatStore.get().messages[1], streaming: true })))
     .some(entry => entry !== null && typeof entry === 'object' && entry.props?.className === 'csx-actions') ? 'hidden while streaming' : 'shown while streaming')
+
+// Per-turn usage breakdown (server returns it once the client version matches the web).
+{
+  const breakdown = {
+    title: '本轮消耗额度',
+    description: '按「高峰时段」价格计算',
+    badges: [{ text: '免费', style: 'secondary' }],
+    cost: [{ value: '0.057796 元' }],
+    notices: [{ segments: [
+      { text: '空闲时段', tooltip: { text: '北京时间：周一至周五 0:00–9:00…' } },
+      { text: ' 价格减半，错峰使用可减少消耗' },
+    ] }],
+    sections: [{ items: [
+      { title: 'OCR', unitPrice: '1.5 元 / 1,000 页', quantity: '17 页', cost: '0.0255 元' },
+      { title: '输入', subtitle: '缓存未命中', unitPrice: '2 元 / 百万 tokens', quantity: '6,984 tokens', cost: '0.013968 元' },
+      { title: '输出', unitPrice: '8 元 / 百万 tokens', quantity: '2,291 tokens', cost: '0.018328 元' },
+    ] }],
+    footer: { text: '截至本轮，对话长度已用 1%', progress: 0.00748566658266129 },
+  }
+  const usageTree = expandFns(mod.exports.__internals.UsageBreakdown({ data: breakdown }))
+  const usageText = texts(usageTree).join(' | ')
+  console.log('usage breakdown:',
+    ['本轮消耗额度', '免费', '0.057796 元', '缓存未命中', '6,984 tokens', '1.5 元 / 1,000 页', '1%'].every(part => usageText.includes(part)) ? 'ok' : `BAD ${usageText}`,
+    '| term tooltip:', flatten(usageTree).some(entry => entry?.props?.className === 'csx-usage-term' && typeof entry.props.title === 'string') ? 'ok' : 'MISSING')
+  const usageRow = MessageRow({ message: { ...chatStore.get().messages[1], usageBreakdown: breakdown } })
+  const usageButtons = flatten(expandFns(usageRow)).filter(entry => entry?.props?.className === 'csx-act')
+  console.log('usage action:', usageButtons.some(entry => entry.props['aria-label'] === '本轮消耗额度') ? 'ok' : 'MISSING',
+    '| count:', usageButtons.length)
+}
+
+// TIP fragments render above the collapsible thinking row, which is labelled
+// like the web ("已思考（用时 X 秒）") and uses a chevron that turns down when open.
+{
+  const tipMessage = {
+    id: 'a2', role: 'assistant', text: '正文', thinking: '推理过程', thinkMs: 14810,
+    tips: [{ content: '由于算力不足，DeepSeek 最多阅读前 20 页或 1 万 token', style: 'INFO' }],
+  }
+  const tipTree = expandFns(MessageRow({ message: tipMessage }))
+  const flatTip = flatten(tipTree)
+  const tipIndex = flatTip.findIndex(entry => entry?.props?.className === 'csx-tip')
+  const thinkIndex = flatTip.findIndex(entry => entry?.props?.className === 'csx-think')
+  console.log('tip above thinking:',
+    tipIndex >= 0 && thinkIndex >= 0 && tipIndex < thinkIndex ? 'ok' : `BAD ${tipIndex}/${thinkIndex}`,
+    '| thinking label:', texts(tipTree).includes('已思考（用时 15 秒）') ? 'ok' : `MISSING ${texts(tipTree).join('|')}`,
+    '| arrow:', flatTip.some(entry => String(entry?.props?.className ?? '').includes('csx-think-arrow')) ? 'ok' : 'MISSING')
+}
+
+// User messages: copy + edit actions, and the inline edit box (web flow).
+{
+  const userMessage = { id: '42', role: 'user', text: '原文', fileItems: [{ id: 'f1', name: 'a.docx', size: 1024, signedPath: '/file?x=1' }] }
+  const userRow = MessageRow({ message: userMessage })
+  const userActs = flatten(userRow).filter(entry => entry !== null && typeof entry === 'object'
+    && entry.props?.className === 'csx-act')
+  const labels = userActs.map(entry => entry.props['aria-label']).join(',')
+  console.log('user actions:', userActs.length === 2 && labels.includes('复制') && labels.includes('修改') ? 'ok' : `BAD ${labels}`)
+  mod.exports.__internals.startEdit(userMessage)
+  const editingRow = expandFns(MessageRow({ message: userMessage }))
+  const editBox = flatten(editingRow).find(entry => entry?.props?.className === 'csx-editbox')
+  const editText = flatten(editingRow).find(entry => entry?.props?.className === 'csx-edit-textarea')
+  console.log('edit mode:',
+    editBox ? 'ok' : 'MISSING box',
+    '| draft:', editText?.props?.value === '原文' ? 'ok' : 'BAD',
+    '| buttons:', texts(editingRow).includes('取消') && texts(editingRow).includes('发送') ? 'ok' : 'MISSING')
+  mod.exports.__internals.cancelEdit()
+  console.log('edit cancel:', chatStore.get().editingId === null ? 'ok' : 'STILL EDITING',
+    '| host edit route:', source.includes('editMessageId') ? 'ok' : 'MISSING')
+}
+
+// Conversation "..." menu: web items with icons + DSH-style anchored delete confirm.
+{
+  const internals = mod.exports.__internals
+  chatStore.set({
+    status: { signedIn: true, chatOrigin: 'https://chat.deepseek.com', user: { id: 'u1', name: 'u1' }, harness: { signedIn: false } },
+    sessions: [{ id: 's1', title: '测试会话', pinned: false, updatedAt: Math.floor(Date.now() / 1000) }],
+    activeId: null, menuFor: 's1', menuPos: { left: 40, top: 80 }, manageMode: false, selected: [], deleteConfirm: null,
+  })
+  const menu = expandFns(internals.RowMenu())
+  const items = flatten(menu).filter(entry => entry?.props?.role === 'menuitem')
+  const labels = items.map(entry => texts(entry).join('')).join('|')
+  const icons = items.filter(entry => flatten(entry).some(child => String(child?.props?.className ?? '').split(' ').includes('csx-ico'))).length
+  console.log('row menu:',
+    items.length === 5 && ['重命名', '置顶', '分享', '多选', '删除'].every(label => labels.includes(label)) ? 'ok' : `BAD ${labels}`,
+    '| icons:', icons === 5 ? 'ok' : `BAD ${icons}`,
+    '| separator:', flatten(menu).some(entry => entry?.props?.className === 'csx-menu-sep') ? 'ok' : 'MISSING')
+  const multi = items.find(entry => texts(entry).join('').includes('多选'))
+  multi?.props?.onClick?.()
+  console.log('multi-select:', chatStore.get().manageMode === true && chatStore.get().selected.includes('s1') ? 'ok' : 'BAD')
+  chatStore.set({ menuFor: 's1', menuPos: { left: 40, top: 80 }, manageMode: false, selected: [], deleteConfirm: null })
+  const menu2 = expandFns(internals.RowMenu())
+  const del = flatten(menu2).filter(entry => entry?.props?.role === 'menuitem')
+    .find(entry => texts(entry).join('').includes('删除'))
+  del?.props?.onClick?.()
+  const pop = expandFns(internals.DeleteConfirmPopover())
+  const popText = texts(pop).join('|')
+  const popButtons = flatten(pop).filter(entry => entry?.props?.className === 'csx-del-cancel' || entry?.props?.className === 'csx-del-ok')
+  console.log('delete confirm:',
+    chatStore.get().deleteConfirm?.title === '删除会话?' ? 'ok' : 'BAD',
+    '| anchored:', typeof chatStore.get().deleteConfirm?.left === 'number' && typeof chatStore.get().deleteConfirm?.top === 'number' ? 'ok' : 'MISSING',
+    '| buttons:', popText.includes('取消') && popText.includes('删除会话') && popButtons.length === 2 ? 'ok' : `BAD ${popText}`)
+  popButtons.find(entry => entry?.props?.className === 'csx-del-cancel')?.props?.onClick?.()
+  console.log('delete cancel:', chatStore.get().deleteConfirm === null ? 'ok' : 'STILL OPEN')
+  chatStore.set({ menuFor: null, menuPos: null, manageMode: false, selected: [], deleteConfirm: null })
+}
 
 // A centered paragraph that only holds a picture must render <img>, not raw markdown.
 {
@@ -323,6 +501,7 @@ if (process.env.REAL_DOCX) {
   const tooLarge = (md.match(/图片过大/g) || []).length
   const tableLines = (md.match(/^\|/gm) || []).length
   console.log('real docx:', (bytes.length / 1024 / 1024).toFixed(1) + 'MB', '| parsed in', Date.now() - started, 'ms',
+    '| chars', md.length, '| bytes', Buffer.byteLength(md, 'utf8'),
     '| images', images, '| emf notes', vectorNotes, '| too-large', tooLarge, '| table lines', tableLines)
 }
 

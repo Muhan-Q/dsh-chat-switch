@@ -39,14 +39,19 @@ console.log('bad tok ', await call('/token', { method: 'POST', body: { token: 'n
 console.log('sessions', await call('/sessions'))
 console.log('unknown ', await call('/nope'))
 const saved = await call('/file/preview', { method: 'POST', body: { name: 'notes.md', text: '# 预览内容\n第二行' } })
-const savedUrl = JSON.parse(saved.body.replace('…', '').length ? saved.body : '{}')
 console.log('preview save', saved.status, saved.body.slice(0, 120))
-const previewId = (saved.body.match(/\/file\/preview\/([0-9a-f-]{36})/) ?? [])[1]
+const previewId = (saved.body.match(/\/file\/preview\/([0-9a-f]{32})/) ?? [])[1]
 if (previewId !== undefined) {
   const text = await fetch(`${base}/file/preview/${previewId}`).then(res => res.text())
   console.log('preview read', text.includes('预览内容') ? 'ok' : 'MISMATCH', JSON.stringify(text.slice(0, 40)))
+  const lookup = await call('/file/preview/lookup?name=notes.md')
+  console.log('preview lookup', lookup.status === 200 && lookup.body.includes(previewId) ? 'ok' : 'BAD')
+  const restored = await call(`/file/preview/${previewId}`)
+  console.log('preview persisted', restored.status === 200 && restored.body.includes('预览内容') ? 'ok' : 'BAD')
 }
-console.log('preview miss', (await call('/file/preview/00000000-0000-0000-0000-000000000000')).status)
+console.log('preview miss', (await call('/file/preview/00000000000000000000000000000000')).status)
+console.log('web preview bad url', (await call('/file/preview/web', { method: 'POST', body: { name: 'x.txt', signedPath: 'https://evil.example/file?x=1' } })).status)
+console.log('model configs', (await call('/model-configs')).status)
 server.close()
 for (const dispose of disposers) dispose?.()
 console.log('ok')
